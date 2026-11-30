@@ -7,7 +7,7 @@ import type { LeaderRow } from '~/utils/leaders'
  * Компактнее карточек на всю ширину: на десктопе три колонки стоят рядом,
  * поэтому аватар меньше, а команда и номер — второй строкой под ФИО.
  */
-const props = defineProps<{
+defineProps<{
   title: string
   /** короткая подпись показателя в шапке колонки: «Г», «О», «П» */
   unit: string
@@ -20,10 +20,6 @@ const props = defineProps<{
 
 const { team } = useTeamDirectory()
 
-/** Место выводим только у первого из равных: столбик «1, 2, 2, 4» читается хуже */
-function showPlace(i: number) {
-  return i === 0 || props.rows[i - 1]!.place !== props.rows[i]!.place
-}
 </script>
 
 <template>
@@ -41,7 +37,7 @@ function showPlace(i: number) {
       class="space-y-0.5"
     >
       <li
-        v-for="(item, i) in rows"
+        v-for="item in rows"
         :key="`${item.row.player.id}-${item.row.team_id}`"
       >
         <NuxtLink
@@ -53,7 +49,7 @@ function showPlace(i: number) {
             :class="item.place === 1 ? 'text-flag' : 'text-muted'"
           >
             <span class="sr-only">Место </span>
-            <template v-if="showPlace(i)">{{ item.place }}</template>
+            {{ item.place }}
           </span>
 
           <PlayerAvatar

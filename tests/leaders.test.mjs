@@ -28,14 +28,14 @@ test('snipers: goals, then fewer games, then points', () => {
   assert.deepEqual(ids(buildLeaders(roster, 'goals')), [3, 2, 4, 1])
 })
 
-test('scorers: points, then goals, then fewer games', () => {
+test('scorers: points, then fewer games, then goals', () => {
   const roster = [p(1, 2, 4, 5), p(2, 4, 2, 6), p(3, 4, 2, 4), p(4, 1, 1)]
-  assert.deepEqual(ids(buildLeaders(roster, 'points')), [3, 2, 1, 4])
+  assert.deepEqual(ids(buildLeaders(roster, 'points')), [3, 1, 2, 4])
 })
 
-test('assistants: assists, then points, then fewer games', () => {
-  const roster = [p(1, 0, 3, 5), p(2, 2, 3, 5), p(3, 2, 3, 2), p(4, 9, 1)]
-  assert.deepEqual(ids(buildLeaders(roster, 'assists')), [3, 2, 1, 4])
+test('assistants: assists, then fewer games, then points', () => {
+  const roster = [p(1, 0, 3, 4), p(2, 2, 3, 5), p(3, 2, 3, 2), p(4, 9, 1)]
+  assert.deepEqual(ids(buildLeaders(roster, 'assists')), [3, 1, 2, 4])
 })
 
 test('drops players with zero in the metric', () => {
@@ -44,9 +44,11 @@ test('drops players with zero in the metric', () => {
   assert.deepEqual(ids(buildLeaders(roster, 'assists')), [1])
 })
 
-test('shares a place between equal values (1, 2, 2, 4)', () => {
+test('numbers every player consecutively even when values tie', () => {
   const roster = [p(1, 5, 0), p(2, 3, 0, 4), p(3, 3, 0, 6), p(4, 1, 0)]
-  assert.deepEqual(buildLeaders(roster, 'goals').map(r => r.place), [1, 2, 2, 4])
+  for (const metric of ['goals', 'points']) {
+    assert.deepEqual(buildLeaders(roster, metric).map(r => r.place), [1, 2, 3, 4])
+  }
 })
 
 test('cuts the list to the limit', () => {
