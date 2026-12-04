@@ -57,130 +57,24 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    if: vars.DEPLOY_TARGET != 'tots'
-    name: Выкатка на прод
-    needs: build
-    runs-on: ubuntu-latest
-    # packages: read — чтобы отдать серверу временный GITHUB_TOKEN для ghcr.io.
-    # Он живёт только пока идёт job, поэтому долгоживущий PAT на сервере не нужен.
-    permissions:
-      contents: read
-      packages: read
-    environment:
-      name: production
-      url: https://timeofthestars.ru
-    steps:
-      - uses: actions/checkout@v4
-
-      # Caddyfile и docker-compose.yml раньше правились на сервере руками,
-      # из-за чего прод мог разъехаться с репозиторием. Теперь репозиторий —
-      # источник правды и для них.
-      - name: Синхронизировать конфиги прода
-        uses: appleboy/scp-action@v1
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          source: "docker-compose.yml,caddy/Caddyfile"
-          target: /srv/timeofthestars
-
-      - name: docker compose pull && up
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          script_stop: true
-          envs: GHCR_TOKEN,GHCR_ACTOR
-          script: |
-            set -euo pipefail
-            cd /srv/timeofthestars
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
-            # Только web: Caddy уже лежит на сервере, а анонимный запрос к
-            # Docker Hub упирается в лимит (429) и валит всю выкатку.
-            # Обновить Caddy: docker compose pull caddy на сервере.
-            docker compose pull web
-            # Поднимаем весь стек, а не только web: на первой выкатке Caddy
-            # ещё не существует, а дальше compose его не тронет, пока не
-            # поменяется его конфиг или образ.
-            # --wait: если новый контейнер не станет healthy, деплой упадёт
-            # с ошибкой, а не оставит нас с молча сломанным сайтом.
-            docker compose up -d --wait --wait-timeout 120
-            # up не пересоздаёт Caddy, если поменялось только содержимое
-            # Caddyfile, — он смонтирован томом. Перечитываем явно.
-            #
-            # Но сперва убеждаемся, что контейнер вообще видит новый файл.
-            # Раньше конфиг монтировался одиночным файлом, scp заменял его
-            # через новый inode, монтирование застывало на старом содержимом,
-            # и reload молча применял устаревший конфиг. Теперь монтируется
-            # каталог, а эта проверка не даст ошибке снова пройти незаметно.
-            host_sum=$(md5sum caddy/Caddyfile | cut -d" " -f1)
-            cont_sum=$(docker compose exec -T caddy md5sum /etc/caddy/Caddyfile | cut -d" " -f1)
-            if [ "$host_sum" != "$cont_sum" ]; then
-              echo "Caddy видит не тот конфиг: хост $host_sum, контейнер $cont_sum"
-              exit 1
-            fi
-            docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-            docker image prune -f
-            # токен временный, но и его на диске не оставляем
-            docker logout ghcr.io
-            docker compose ps
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_ACTOR: ${{ github.actor }}
-
-      - name: Проверка, что сайт отвечает
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 10); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://timeofthestars.ru/ || true)
-            if [ "$code" = "200" ]; then
-              echo "OK: сайт отдал 200"
-              exit 0
-            fi
-            echo "попытка $i: HTTP $code, жду 5 с"
-            sleep 5
-          done
-          echo "Сайт не отдал 200 после выкатки"
-          exit 1
-
-  deploy-tots:
-    if: vars.DEPLOY_TARGET == 'tots'
     needs: build
     runs-on: ubuntu-latest
     environment: production
     permissions:
-      contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: appleboy/scp-action@v1
-        with:
-          host: ${{ secrets.TOTS_HOST }}
-          username: ${{ secrets.TOTS_USER }}
-          key: ${{ secrets.TOTS_SSH_KEY }}
-          fingerprint: ${{ secrets.TOTS_FINGERPRINT }}
-          source: compose.tots.yml
-          target: /srv/timeofthestars
-      - uses: appleboy/ssh-action@v1
+      - name: Deploy commit to tots
         env:
-          APP_TAG: sha-${{ github.sha }}
+          TOTS_KEY: ${{ secrets.TOTS_DEPLOY_KEY }}
+          TOTS_KNOWN_HOSTS: ${{ secrets.TOTS_KNOWN_HOSTS }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_ACTOR: ${{ github.actor }}
-        with:
-          host: ${{ secrets.TOTS_HOST }}
-          username: ${{ secrets.TOTS_USER }}
-          key: ${{ secrets.TOTS_SSH_KEY }}
-          fingerprint: ${{ secrets.TOTS_FINGERPRINT }}
-          envs: APP_TAG,GHCR_TOKEN,GHCR_ACTOR
-          script: |
-            set -eu
-            cd /srv/timeofthestars
-            export DOCKER_CONFIG=$(mktemp -d)
-            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
-            docker compose -f compose.tots.yml pull web
-            docker compose -f compose.tots.yml up -d --wait --wait-timeout 120 web
-            echo "APP_TAG=$APP_TAG" > .env.next
-            mv .env.next .env
-            curl -fsS http://127.0.0.1:3100/robots.txt >/dev/null
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/stdin ~/.ssh/tots_key <<< "$TOTS_KEY"
+          install -m 600 /dev/stdin ~/.ssh/known_hosts <<< "$TOTS_KNOWN_HOSTS"
+          printf '%s\n' "$GITHUB_SHA" "$GITHUB_ACTOR" "$GHCR_TOKEN" |
+            ssh -T -i ~/.ssh/tots_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes deploy@200.165.226.249
+
+      - name: Check public HTTPS
+        run: curl -fsS --retry 5 --retry-all-errors --max-time 15 https://timeofthestars.ru/ >/dev/null
